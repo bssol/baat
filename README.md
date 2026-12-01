@@ -90,6 +90,6 @@ The browser runner creates test users and conversations. Do not run it against a
 
 ## Demo and publishing
 
-The screenshot above is from an existing automated demo with generated Alice/Bob users. See [the showcase kit](docs/SHOWCASE.md) for the demo sequence, LinkedIn draft, and publishing steps.
+The screenshot above is a name-localized showcase image using Wali and Ali, adapted from an existing automated demo. See [the showcase kit](docs/SHOWCASE.md) for the demo sequence, LinkedIn draft, and publishing steps.
 
 No project license has been selected yet. Public visibility alone does not grant a general license to reuse or distribute this code. Existing third-party assets retain their own licenses.

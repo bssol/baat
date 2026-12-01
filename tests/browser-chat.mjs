@@ -131,7 +131,8 @@ try {
       throw error;
     }
     const pass = 'Aa1!' + randomUUID();
-    await fill('.signin input', name);
+    const username = name + '-' + randomUUID().slice(0, 6);
+    await fill('.signin input', username);
     await fill('[type=password]', pass);
     await button('Create account');
     try {
@@ -145,8 +146,16 @@ try {
       console.error(JSON.stringify(browserEvents.slice(-12)));
       throw error;
     }
+    const profileResponse = await js(`(async () => {
+      const response = await fetch(new URL('api/profile', ${JSON.stringify(useProxy ? proxiedApi.href : api.href)}), {
+        method: 'PUT', credentials: 'include', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name: ${JSON.stringify(name)}, status: 2})
+      });
+      return response.ok;
+    })()`);
+    assert(profileResponse, 'Could not configure demo display name: ' + name);
     return {
-      js, button, fill, sessionId, browserContextId, name, pass,
+      js, button, fill, sessionId, browserContextId, name, username, pass,
       hasChat: chat => js('!!(' + chatItem(chat) + ')'),
       openChat: chat => js(chatItem(chat, '?.click()')),
       unread: chat => js('Number(' + chatItem(chat, '?.querySelector(".unread-count")?.textContent') + ' ?? 0)'),
@@ -159,8 +168,8 @@ try {
   }
 
   const suffix = randomUUID().slice(0, 6);
-  const a = await tab('Alice-' + suffix);
-  const b = await tab('Bob-' + suffix, true);
+  const a = await tab('Wali');
+  const b = await tab('Ali', true);
   const containsMessage = (tab, text) => tab.js('document.querySelector(".messages")?.innerText.includes(' + JSON.stringify(text) + ')');
   const send = async (tab, text) => {
     await until('composer for ' + tab.name, () => tab.js('document.querySelector(".message-editor")?.dataset.ready === "true" && document.querySelector(".message-editor")?.contentEditable === "true"'));
@@ -182,13 +191,13 @@ try {
 
   await a.button('My profile');
   await until('profile editor', () => a.js('!!document.querySelector("#profile-title")'));
-  await a.fill('.people-dialog input:not([readonly])', 'Alice Updated');
+  await a.fill('.people-dialog input:not([readonly])', 'Wali Updated');
   await a.fill('.people-dialog select', '3');
   await a.button('Save profile');
   await until('profile editor saved', () => a.js('!document.querySelector("#profile-title")'));
-  await until('updated display name and Away status reach contacts', () => b.js(`(async () => (await (await fetch(new URL('api/contacts', ${JSON.stringify(proxiedApi.href)}), {credentials:'include'})).json()).some(u=>u.name==='Alice Updated' && u.status===3))()`));
+  await until('updated display name and Away status reach contacts', () => b.js(`(async () => (await (await fetch(new URL('api/contacts', ${JSON.stringify(proxiedApi.href)}), {credentials:'include'})).json()).some(u=>u.name==='Wali Updated' && u.status===3))()`));
   await a.button('My profile');
-  await until('profile editor reopened', () => a.js('document.querySelector(".people-dialog input:not([readonly])")?.value === "Alice Updated"'));
+  await until('profile editor reopened', () => a.js('document.querySelector(".people-dialog input:not([readonly])")?.value === "Wali Updated"'));
   await a.fill('.people-dialog input:not([readonly])', a.name);
   await a.fill('.people-dialog select', '2');
   await a.button('Save profile');
@@ -196,11 +205,11 @@ try {
   console.log('Profile editing, persistence and live Away status passed.');
 
   await a.button('Add to Direct Messages');
-  await until('Bob in contacts', () => a.js('[...document.querySelectorAll("select option")].some(o=>o.text === ' + JSON.stringify(b.name) + ')'));
+  await until('Ali in contacts', () => a.js('[...document.querySelectorAll("select option")].some(o=>o.text === ' + JSON.stringify(b.name) + ')'));
   await a.js('(() => {const s = document.querySelector("select"); s.value = [...s.options].find(o => o.text === '
     + JSON.stringify(b.name) + ').value; s.dispatchEvent(new Event("change", {bubbles: true}));})()');
   await a.button('Open');
-  const firstMessage = 'Hey Bob, can you check the latest draft?';
+  const firstMessage = 'Hey Ali, can you check the latest draft?';
   await send(a, firstMessage);
   await until('unread badge on the unopened DM', async () => await b.unread(a.name) === 1);
   await until('sender sees delivery acknowledgment', () => a.js('document.querySelector(".receipt-status")?.textContent.includes("Delivered")'));
@@ -414,7 +423,7 @@ try {
   await b.js('Object.defineProperty(document, "hasFocus", { configurable: true, value: () => false }); window.dispatchEvent(new Event("blur"));');
   await send(a, 'I’ve shared an updated draft.');
   await until('background desktop notification', () => b.js('(async () => (await (await navigator.serviceWorker.getRegistration()).getNotifications())' +
-    '.some(alert => alert.body === "New message in Alice" || alert.body.startsWith("New message in Alice-")))()'));
+    '.some(alert => alert.body === "New message in Wali" || alert.body.startsWith("New message in Wali-")))()'));
   await until('background open conversation stays unread', async () => await b.unread(a.name) === 1);
   await b.js('delete document.hasFocus; window.dispatchEvent(new Event("focus"));');
   await until('returning to the active thread marks it read', async () => await b.unread(a.name) === 0);
@@ -539,7 +548,7 @@ try {
   await send(a, missed);
   const latestTableVersion = await a.js(`(async () => (await (await fetch(new URL(${JSON.stringify('api/history/' + dmId)}, ${JSON.stringify(api.href)}), {credentials:'include'})).json()).messages.find(m=>m.id===${JSON.stringify(tableEditId)}).updatedAt)()`);
   assert((await editApi(a, api.href, dmId, tableEditId, 'Edited while receiver offline', null, latestTableVersion)).status === 200, 'Offline edit setup failed.');
-  const offlineDeleteId = await a.js('[...document.querySelectorAll(".message-row")].find(e=>e.querySelector(".message-bubble")?.textContent.includes("Hey Bob, can you check the latest draft?")).dataset.messageId');
+  const offlineDeleteId = await a.js('[...document.querySelectorAll(".message-row")].find(e=>e.querySelector(".message-bubble")?.textContent.includes("Hey Ali, can you check the latest draft?")).dataset.messageId');
   await rowButton(a, offlineDeleteId, 'Delete message');
   await a.button('Delete for everyone');
   offline = false;
@@ -611,7 +620,7 @@ try {
   await a.button('Sign out');
   await until('sign-out', () => a.js('!!document.querySelector(".signin")'));
   await a.screenshot('baat-sign-in');
-  await a.fill('.signin input', a.name);
+  await a.fill('.signin input', a.username);
   await a.fill('[type=password]', 'WrongPassword!1');
   await a.button('Sign in');
   await until('invalid password feedback', () => a.js('document.body.innerText.includes("incorrect")'));

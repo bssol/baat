@@ -15,7 +15,7 @@
 4. 40–50 seconds: send/play a voice note and show a receipt or presence state.
 5. 50–60 seconds: show the repository and invite feedback.
 
-Use only dummy accounts and conversations. Close unrelated tabs and notifications. Verify each action before recording. The README screenshot is a previous test artifact, not evidence of a new browser test run.
+Use only dummy accounts and conversations. Close unrelated tabs and notifications. Verify each action before recording. Use Wali and Ali as demo display names. The README image is an AI-edited showcase adaptation of a previous test artifact, not evidence of a new browser test run.
 
 ## LinkedIn post draft
 
