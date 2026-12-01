@@ -1,0 +1,91 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<form class="message-edit" aria-label="Edit message" @onsubmit="Save" @onsubmit:preventDefault @onkeydown="KeyDown">
+    <div @ref="element" class="edit-input rich-document" role="textbox" aria-label="Edit message text" aria-multiline="true"
+         contenteditable="false" aria-disabled="true"></div>
+    @if (error is not null) { <p class="edit-error" role="alert">@error</p> }
+    <div class="edit-actions">
+        <small>Editing · Enter to save · Shift+Enter for a new line</small>
+        <button type="button" disabled="@saving" @onclick="Cancel">Cancel</button>
+        <button type="submit" class="save-edit" disabled="@(saving || controller is null || string.IsNullOrWhiteSpace(text))">@(saving ? "Saving…" : "Save changes")</button>
+    </div>
+</form>
+
+@code {
+    [Parameter] public Guid MessageId { get; set; }
+    [Parameter] public string Content { get; set; } = "";
+    [Parameter] public string? RichContent { get; set; }
+    [Parameter, EditorRequired] public Func<EditDraft, Task<bool>> OnSave { get; set; } = default!;
+    [Parameter] public EventCallback Cancel { get; set; }
+    public sealed record EditDraft(string Text, string? RichContent, string? Error = null);
+    private IJSObjectReference? module, controller;
+    private DotNetObjectReference<MessageEditor>? callback;
+    private ElementReference element;
+    private string text = "";
+    private string? error;
+    private bool disposed, saving;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        module = await JS.InvokeAsync<IJSObjectReference>("import", "./chat-composer.js");
+        if (disposed) { await module.DisposeAsync(); return; }
+        callback = DotNetObjectReference.Create(this);
+        var created = await module.InvokeAsync<IJSObjectReference>("attach", element, callback, MessageId, Content, RichContent, false);
+        if (disposed) { await created.InvokeVoidAsync("stop"); await created.DisposeAsync(); return; }
+        controller = created;
+        text = Content;
+        await controller.InvokeVoidAsync("setSending", false);
+        await controller.InvokeVoidAsync("focus", true);
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public Task ComposerChanged(Guid id, EditDraft draft) => InvokeAsync(() =>
+    {
+        if (disposed) return;
+        text = draft.Text;
+        error = draft.Error;
+        StateHasChanged();
+    });
+    [JSInvokable]
+    public Task ComposerError(Guid id, string detail) => InvokeAsync(() => { if (!disposed) { error = detail; StateHasChanged(); } });
+    [JSInvokable]
+    public Task SendFromComposer(Guid id) => InvokeAsync(Save);
+
+    private async Task KeyDown(KeyboardEventArgs args)
+    {
+        if (args.Key == "Escape" && !saving) await Cancel.InvokeAsync();
+    }
+
+    private async Task Save()
+    {
+        if (disposed || saving || controller is null) return;
+        saving = true;
+        error = null;
+        StateHasChanged();
+        try
+        {
+            await controller.InvokeVoidAsync("setSending", true);
+            var draft = await controller.InvokeAsync<EditDraft>("snapshot");
+            if (draft.Error is not null) { error = draft.Error; return; }
+            if (string.IsNullOrWhiteSpace(draft.Text)) { error = "Enter a message."; return; }
+            await OnSave(draft);
+        }
+        catch (JSException) { error = "The edit could not be read. Please try again."; }
+        finally
+        {
+            saving = false;
+            if (!disposed) { await controller.InvokeVoidAsync("setSending", false); StateHasChanged(); }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        if (controller is not null) { await controller.InvokeVoidAsync("stop"); await controller.DisposeAsync(); }
+        callback?.Dispose();
+        if (module is not null) await module.DisposeAsync();
+    }
+}

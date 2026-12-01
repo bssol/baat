@@ -1,0 +1,12 @@
+﻿<Router AppAssembly="@typeof(App).Assembly" NotFoundPage="typeof(Pages.NotFound)">
+    <Found Context="routeData">
+        <Microsoft.AspNetCore.Components.Authorization.AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
+            <Authorizing><p role="status">Checking session…</p></Authorizing>
+            <NotAuthorized>
+                @if (context.User.Identity?.IsAuthenticated == true) { <p>Access denied.</p> }
+                else { <Baat.Client.Pages.RedirectToLogin /> }
+            </NotAuthorized>
+        </Microsoft.AspNetCore.Components.Authorization.AuthorizeRouteView>
+        <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+    </Found>
+</Router>

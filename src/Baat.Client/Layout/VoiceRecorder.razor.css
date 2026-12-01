@@ -1,0 +1,22 @@
+.voice-control { display: flex; flex: none; }
+.record-button { display: grid; place-items: center; width: 38px; height: 38px; padding: 0; border: 0; border-radius: 9px; color: #4c43d6; background: #eeedff; cursor: pointer; }
+.record-button:hover:not(:disabled) { background: #e0ddff; }
+.record-button:disabled { opacity: .45; cursor: default; }
+.record-button:focus-visible, .voice-panel button:focus-visible { outline: 2px solid #4c43d6; outline-offset: 2px; }
+.voice-panel, .voice-error { position: absolute; z-index: 3; bottom: calc(100% + 10px); inset-inline: 0; padding: 12px; border: 1px solid #dcd7fc; border-radius: 12px; background: #fff; box-shadow: 0 4px 24px #1721391a; }
+.voice-panel { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.voice-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; font-size: .85rem; color: #3c347c; }
+.voice-summary time { font-variant-numeric: tabular-nums; }
+.voice-summary small { color: #64728c; font-size: .72rem; }
+.recording-dot { width: 9px; height: 9px; border-radius: 50%; background: #cc3449; animation: record-pulse 1.2s ease-in-out infinite; }
+.voice-preview { flex: 1; width: 220px; min-width: 0; max-width: 100%; height: 38px; }
+.voice-actions { display: flex; justify-content: end; gap: 7px; margin-inline-start: auto; }
+.voice-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 7px 10px; border: 1px solid #dcd7fc; border-radius: 8px; font: inherit; font-size: .8rem; cursor: pointer; }
+.voice-primary { background: #4c43d6; color: #fff; }
+.voice-secondary { background: #fff; color: #465675; }
+.voice-actions button:disabled { opacity: .6; cursor: default; }
+.voice-error { display: flex; align-items: center; gap: 8px; color: #842436; background: #fff2f3; border-color: #f4c5ca; font-size: .85rem; }
+.voice-error button { display: grid; place-items: center; margin-inline-start: auto; flex: none; padding: 4px; border: 0; background: transparent; color: inherit; cursor: pointer; }
+@keyframes record-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .recording-dot { animation: none; } }
+@media (max-width: 600px) { .voice-preview { flex-basis: 100%; width: 100%; } .voice-actions { width: 100%; } }

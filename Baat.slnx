@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Baat.Api/Baat.Api.csproj" />
+    <Project Path="src/Baat.Application/Baat.Application.csproj" />
+    <Project Path="src/Baat.Client/Baat.Client.csproj" />
+    <Project Path="src/Baat.Domain/Baat.Domain.csproj" />
+    <Project Path="src/Baat.Infrastructure/Baat.Infrastructure.csproj" />
+  </Folder>
+</Solution>

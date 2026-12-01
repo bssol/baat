@@ -1,0 +1,24 @@
+-- Run against an existing production database before deploying this version.
+-- Development databases are upgraded automatically on startup.
+IF COL_LENGTH('dbo.AspNetUsers', 'HasPresencePreference') IS NULL
+    ALTER TABLE [dbo].[AspNetUsers] ADD [HasPresencePreference] bit NOT NULL
+        CONSTRAINT [DF_AspNetUsers_HasPresencePreference] DEFAULT 0;
+
+IF OBJECT_ID('dbo.DeliveryReceipt', 'U') IS NULL
+BEGIN
+    CREATE TABLE [dbo].[DeliveryReceipt] (
+        [Id] uniqueidentifier NOT NULL PRIMARY KEY,
+        [CreatedAt] datetimeoffset NOT NULL,
+        [MessageId] uniqueidentifier NOT NULL REFERENCES [dbo].[Messages]([Id]) ON DELETE CASCADE,
+        [UserId] uniqueidentifier NOT NULL REFERENCES [dbo].[AspNetUsers]([Id]) ON DELETE CASCADE,
+        [DeliveredAt] datetimeoffset NOT NULL);
+    CREATE UNIQUE INDEX [IX_DeliveryReceipt_MessageId_UserId] ON [dbo].[DeliveryReceipt] ([MessageId], [UserId]);
+END;
+
+IF COL_LENGTH('dbo.Messages', 'RichContent') IS NULL
+    ALTER TABLE [dbo].[Messages] ADD [RichContent] nvarchar(max) NULL;
+IF COL_LENGTH('dbo.Messages', 'DeletedAt') IS NULL
+    ALTER TABLE [dbo].[Messages] ADD [DeletedAt] datetimeoffset NULL;
+IF EXISTS (SELECT 1 FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Messages')
+    AND name = 'Content' AND max_length <> -1)
+    ALTER TABLE [dbo].[Messages] ALTER COLUMN [Content] nvarchar(max) NOT NULL;

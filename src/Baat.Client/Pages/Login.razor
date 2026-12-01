@@ -1,0 +1,94 @@
+@page "/login"
+@inject CookieSession AuthSession
+@inject HttpClient Http
+@inject NavigationManager Nav
+
+<PageTitle>Sign in | Baat</PageTitle>
+
+<main class="signin-page">
+    <div class="signin-brand">
+        <span class="signin-mark"><ChatIcon Name="brand" Size="54" /></span>
+        <strong>Baat</strong>
+    </div>
+    <div class="signin-side">
+        <form class="signin" @onsubmit="LoginSubmit" @onsubmit:preventDefault>
+            <h1>Sign in</h1>
+            @if (error is not null)
+            {
+                <p class="login-error" role="alert">@error</p>
+            }
+            <label>
+                Username
+                <input required autocomplete="username" @bind="username" />
+            </label>
+            <label>
+                Password
+                <input required type="password" autocomplete="current-password" @bind="password" />
+            </label>
+            <button class="signin-submit" disabled="@busy">Sign in</button>
+            <button class="create-account" type="button" disabled="@busy" @onclick="RegisterSubmit">Create account</button>
+        </form>
+    </div>
+</main>
+
+@code {
+    string username = "";
+    string password = "";
+    string? error;
+    bool busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var session = await AuthSession.GetAuthenticationStateAsync();
+        if (session.User.Identity?.IsAuthenticated == true)
+            Nav.NavigateTo("/");
+    }
+
+    Task LoginSubmit() => Authenticate(false);
+    Task RegisterSubmit() => Authenticate(true);
+
+    async Task Authenticate(bool register)
+    {
+        busy = true;
+        error = null;
+        try
+        {
+            var input = new { Name = username, Password = password };
+            if (register)
+            {
+                using var registration = await Http.PostAsJsonAsync("api/register", input);
+                if (!registration.IsSuccessStatusCode)
+                {
+                    error = await registration.Content.ReadAsStringAsync();
+                    return;
+                }
+            }
+
+            using var login = await Http.PostAsJsonAsync("api/login", input);
+            if (!login.IsSuccessStatusCode)
+            {
+                error = login.StatusCode == System.Net.HttpStatusCode.Unauthorized
+                    ? "Username or password is incorrect."
+                    : await login.Content.ReadAsStringAsync();
+                return;
+            }
+
+            password = "";
+            var session = await AuthSession.RefreshAsync();
+            if (session.User.Identity?.IsAuthenticated != true)
+            {
+                error = "Sign-in succeeded, but the browser session could not be verified.";
+                return;
+            }
+            Nav.NavigateTo("/");
+        }
+        catch (HttpRequestException)
+        {
+            error = "API server is unavailable.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}
