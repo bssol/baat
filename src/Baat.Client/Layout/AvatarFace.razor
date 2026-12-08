@@ -1,0 +1,17 @@
+@inject HttpClient Http
+@if (Version is not null && !failed)
+{
+    <img class="avatar-photo" src="@(new Uri(Http.BaseAddress!, $"api/users/{Id}/avatar?v={Version}"))" alt="" @onerror="() => failed = true" />
+}
+else
+{
+    @string.Concat(Name.Split(' ', StringSplitOptions.RemoveEmptyEntries).Take(2).Select(w => System.Globalization.StringInfo.GetNextTextElement(w).ToUpperInvariant()))
+}
+@code {
+    [Parameter] public Guid Id { get; set; }
+    [Parameter] public Guid? Version { get; set; }
+    [Parameter] public string Name { get; set; } = "Member";
+    Guid? previous;
+    bool failed;
+    protected override void OnParametersSet() { if (previous != Version) { failed = false; previous = Version; } }
+}

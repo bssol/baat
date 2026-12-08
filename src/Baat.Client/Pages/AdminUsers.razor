@@ -1,0 +1,166 @@
+@page "/admin/users"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@inject HttpClient Http
+@inject NavigationManager Nav
+@inject CookieSession Auth
+
+<PageTitle>User management | Baat</PageTitle>
+<main class="admin-page">
+    <header class="admin-heading"><div><a href="">← Back to inbox</a><h1>User management</h1><p>Review account requests and manage your team.</p></div><button class="secondary" disabled="@busy" @onclick="Load">Refresh</button></header>
+    @if (message is not null) { <p class="admin-feedback" role="status">@message</p> }
+    @if (allowed)
+    {
+        <div class="admin-filters">
+            <label>Search<input type="search" placeholder="Name or username" @bind="search" @bind:event="oninput" /></label>
+            <label>Account status<select @bind="filter"><option value="">All users</option><option>Pending</option><option>Active</option><option>Rejected</option><option>Deactivated</option></select></label>
+            <span>@users.Count(u => u.AccountStatus == "Pending") pending requests</span>
+        </div>
+        @if (resetLink is not null)
+        {
+            <section class="account-card" role="status"><h2>Password reset link</h2><p>Share this link privately with the user. It expires after one hour and can be used once. Existing sessions have been revoked.</p><label>Reset link<input readonly value="@resetLink" @onfocus="ClearMessage" /></label><button class="secondary" @onclick="() => resetLink = null">Dismiss link</button></section>
+        }
+        <div class="admin-table-wrap">
+            <table class="admin-table">
+                <caption>Team accounts</caption>
+                <thead><tr><th scope="col">User</th><th scope="col">Status</th><th scope="col">Role</th><th scope="col">Actions</th></tr></thead>
+                <tbody>
+                    @foreach (var user in Filtered)
+                    {
+                        <tr @key="user.Id">
+                            <td><div class="admin-person"><span class="avatar"><AvatarFace Id="user.Id" Name="@user.Name" Version="user.AvatarVersion" /></span><span><strong>@user.Name</strong><small>@@@user.UserName</small></span></div></td>
+                            <td><span class="account-status status-@user.AccountStatus.ToLowerInvariant()">@user.AccountStatus</span></td>
+                            <td>@(user.IsAdmin ? "Admin" : "Member")</td>
+                            <td><div class="admin-actions">
+                                @if (user.AccountStatus == "Pending")
+                                {
+                                    <button class="primary" disabled="@busy" @onclick='() => Update(user, "Active")'>Approve</button>
+                                    <button class="secondary" disabled="@busy" @onclick='() => Update(user, "Rejected")'>Reject</button>
+                                    <button class="danger" disabled="@busy" title="Delete this pending account request" @onclick="() => DeletePending(user)">Delete</button>
+                                }
+                                <button class="secondary" disabled="@busy" @onclick="() => Edit(user)">Manage</button>
+                            </div></td>
+                        </tr>
+                    }
+                    @if (!Filtered.Any()) { <tr><td colspan="4">No accounts match this filter.</td></tr> }
+                </tbody>
+            </table>
+        </div>
+        <section class="admin-audit"><h2>Recent admin activity</h2>
+            @if (audits.Length == 0) { <p>No activity yet.</p> }
+            @foreach (var entry in audits)
+            {
+                <div><time>@entry.At.ToLocalTime().ToString("g")</time><span><strong>@entry.ActorName</strong> → @entry.UserName<br />@entry.Detail</span></div>
+            }
+        </section>
+    }
+    @if (editing is not null)
+    {
+        <div class="people-overlay"><section class="people-dialog" role="dialog" aria-modal="true" aria-labelledby="manage-user-title">
+            <h2 id="manage-user-title">Manage @editing.UserName</h2>
+            @if (message is not null) { <p role="status">@message</p> }
+            <form @onsubmit="Save" @onsubmit:preventDefault>
+                <label>Display name<input required maxlength="80" @bind="editName" /></label>
+                <label>Account status<select @bind="editStatus"><option>Pending</option><option>Active</option><option>Rejected</option><option>Deactivated</option></select></label>
+                <label>Role<select @bind="editAdmin"><option value="false">Member</option><option value="true">Admin</option></select></label>
+                <p>Changes to status or role revoke the user's existing sessions. Message history is preserved.</p>
+                <div class="people-actions"><button type="button" class="secondary" disabled="@busy" @onclick="() => editing = null">Cancel</button><button class="primary" disabled="@busy">Save changes</button></div>
+            </form>
+            @if (editing.AccountStatus == "Active")
+            {
+                <hr /><p>Create a reset link for this user and revoke all existing sessions.</p>
+                <button class="secondary" disabled="@busy" @onclick="CreateReset">Create password reset link</button>
+            }
+        </section></div>
+    }
+</main>
+
+@code {
+    sealed record UserRow(Guid Id, string UserName, string Name, string AccountStatus, bool IsAdmin, Guid? AvatarVersion);
+    sealed record AuditRow(DateTimeOffset At, string? ActorName, string? UserName, string Detail);
+    sealed record ResetResult(Guid UserId, string Token);
+    UserRow[] users = [];
+    AuditRow[] audits = [];
+    UserRow? editing;
+    string search = "", filter = "Pending", editName = "", editStatus = "Pending";
+    string? message, resetLink;
+    bool busy, allowed, editAdmin;
+    IEnumerable<UserRow> Filtered => users.Where(u => (filter == "" || u.AccountStatus == filter) &&
+        (u.Name.Contains(search, StringComparison.OrdinalIgnoreCase) || u.UserName.Contains(search, StringComparison.OrdinalIgnoreCase)));
+    protected override Task OnInitializedAsync() => Load();
+    void ClearMessage() => message = null;
+    async Task<bool> Check(HttpResponseMessage response)
+    {
+        if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+        {
+            await Auth.RefreshAsync();
+            Nav.NavigateTo("login");
+            return false;
+        }
+        if (response.StatusCode == System.Net.HttpStatusCode.Forbidden) { allowed = false; editing = null; message = "Administrator access is required."; return false; }
+        if (!response.IsSuccessStatusCode) { message = await response.Content.ReadAsStringAsync(); return false; }
+        return true;
+    }
+    async Task LoadData()
+    {
+        using var response = await Http.GetAsync("api/admin/users");
+        if (!await Check(response)) return;
+        allowed = true;
+        users = await response.Content.ReadFromJsonAsync<UserRow[]>() ?? [];
+        using var auditResponse = await Http.GetAsync("api/admin/audit");
+        if (await Check(auditResponse)) audits = await auditResponse.Content.ReadFromJsonAsync<AuditRow[]>() ?? [];
+    }
+    async Task Load()
+    {
+        busy = true;
+        try { await LoadData(); }
+        catch (HttpRequestException) { message = "Could not load users. Please try again."; }
+        finally { busy = false; }
+    }
+    void Edit(UserRow user) { editing = user; editName = user.Name; editStatus = user.AccountStatus; editAdmin = user.IsAdmin; message = null; resetLink = null; }
+    Task Save() => Update(editing!, editStatus, editName, editAdmin);
+    async Task DeletePending(UserRow user)
+    {
+        if (busy) return;
+        busy = true;
+        message = null;
+        try
+        {
+            using var response = await Http.DeleteAsync($"api/admin/users/{user.Id}");
+            if (!await Check(response)) return;
+            message = $"Pending request for {user.UserName} deleted.";
+            await LoadData();
+        }
+        catch (HttpRequestException) { message = "Could not delete the pending request. Please try again."; }
+        finally { busy = false; }
+    }
+    async Task Update(UserRow user, string status, string? name = null, bool? admin = null)
+    {
+        busy = true;
+        message = null;
+        try
+        {
+            using var response = await Http.PutAsJsonAsync($"api/admin/users/{user.Id}", new { Name = name ?? user.Name, AccountStatus = status, IsAdmin = admin ?? user.IsAdmin });
+            if (!await Check(response)) return;
+            editing = null;
+            message = "User updated.";
+            await LoadData();
+        }
+        catch (HttpRequestException) { message = "Could not update user. Please try again."; }
+        finally { busy = false; }
+    }
+    async Task CreateReset()
+    {
+        if (editing is null) return;
+        busy = true;
+        try
+        {
+            using var response = await Http.PostAsJsonAsync($"api/admin/users/{editing.Id}/password-reset", new { });
+            if (!await Check(response)) return;
+            var result = (await response.Content.ReadFromJsonAsync<ResetResult>())!;
+            resetLink = Nav.BaseUri + $"reset-password?userId={result.UserId}&token={Uri.EscapeDataString(result.Token)}";
+            editing = null;
+        }
+        catch (HttpRequestException) { message = "Could not create a reset link. Please try again."; }
+        finally { busy = false; }
+    }
+}

@@ -1,0 +1,33 @@
+# IDE and build output
+.vs/
+.idea/
+**/bin/
+**/obj/
+*.user
+*.suo
+*.slnLaunch.user
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+**/appsettings.Local.json
+**/appsettings.*.Local.json
+/src/Baat.Api/appsettings.Production.json
+*.pfx
+*.p12
+*.pem
+*.key
+
+# User uploads, databases and generated test output
+**/App_Data/
+*.mdf
+*.ldf
+*.bak
+tests/artifacts/
+TestResults/
+artifacts/
+*.log
+node_modules/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,84 @@
+.signin-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    min-height: 100dvh;
+    background: #f6f8fc;
+    color: #172139;
+    font-family: Inter, "Segoe UI", sans-serif;
+}
+.signin-brand {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 20px;
+    min-height: 300px;
+    color: #fff;
+    background: radial-gradient(ellipse at 50% 42%, #3c3a91, #191f3a 72%);
+}
+.signin-brand::before,
+.signin-brand::after {
+    position: absolute;
+    z-index: -1;
+    left: 50%;
+    top: 47%;
+    width: min(42vw, 520px);
+    aspect-ratio: 1;
+    border: 1px solid #b6adff30;
+    border-radius: 35%;
+    content: "";
+    transform: translate(-50%, -50%) rotate(30deg);
+}
+.signin-brand::after { width: min(31vw, 380px); transform: translate(-50%, -50%) rotate(44deg); }
+.signin-mark {
+    display: grid;
+    place-items: center;
+    width: 94px;
+    height: 94px;
+    border-radius: 29px;
+    background: linear-gradient(145deg, #8679ff, #5147de 70%);
+    box-shadow: 0 13px 38px #10102970, inset 0 1px #ffffff70;
+}
+.signin-brand strong { font-size: 2.75rem; letter-spacing: -.055em; line-height: 1; }
+.signin-side { display: grid; place-items: center; padding: 24px; }
+.signin {
+    display: grid;
+    gap: 16px;
+    width: min(380px, 100%);
+    padding: clamp(20px, 4vw, 33px);
+    border: 1px solid #e3e8f3;
+    border-radius: 23px;
+    background: white;
+    box-shadow: 0 12px 45px #1e2d5610;
+}
+.signin h1 { margin: 0 0 4px; font-size: 1.8rem; font-weight: 740; letter-spacing: -.05em; }
+.signin label { display: grid; gap: 6px; color: #3f4e69; font-size: .87rem; font-weight: 650; }
+.signin input, .signin button { width: 100%; min-height: 44px; border-radius: 10px; }
+.signin input {
+    padding: 9px 12px;
+    border: 1px solid #dbe2ef;
+    color: #172139;
+    background: #f9faff;
+    font: inherit;
+    font-weight: 450;
+}
+.signin :is(input, button):focus-visible { outline: 2px solid #4c43d6; outline-offset: 3px; }
+.signin button { border: 1px solid transparent; padding: 9px 12px; font-weight: 650; }
+.signin .signin-submit { background: #4c43d6; color: #fff; margin-top: 4px; }
+.signin .signin-submit:hover:enabled { background: #3b32b8; }
+.signin .create-account { color: #453bc2; background: #f0eeff; }
+.signin .create-account:hover:enabled { background: #e6e2ff; }
+.signin button:disabled { opacity: .7; }
+.login-error { margin: 0; padding: 8px 10px; border-radius: 8px; background: #fff2f3; color: #842436; font-size: .88rem; }
+@media (max-width: 620px) {
+    .signin-page { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    .signin-brand { min-height: 170px; gap: 12px; }
+    .signin-brand::before { width: 210px; }
+    .signin-brand::after { width: 160px; }
+    .signin-brand strong { font-size: 1.8rem; }
+    .signin-mark { width: 58px; height: 58px; border-radius: 18px; }
+    .signin-mark ::deep svg { width: 38px; height: 38px; }
+    .signin-side { padding: 20px 16px; align-items: start; }
+}

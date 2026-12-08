@@ -1,0 +1,56 @@
+@using Baat.Shared
+@using Microsoft.AspNetCore.Components.Rendering
+
+<div class="rich-document">@Body</div>
+
+@code {
+    [Parameter] public string Content { get; set; } = "";
+    [Parameter] public string? Document { get; set; }
+    private string? previous;
+    private RichDocument? parsed;
+
+    protected override void OnParametersSet()
+    {
+        if (previous == Document) return;
+        previous = Document;
+        RichContent.TryRead(Document, out parsed, out _);
+    }
+
+    private RenderFragment Body => builder =>
+    {
+        if (parsed is null)
+        {
+            builder.OpenElement(0, "p");
+            builder.AddContent(1, Content);
+            builder.CloseElement();
+            return;
+        }
+        Render(builder, parsed.Nodes);
+    };
+
+    private static void Render(RenderTreeBuilder builder, IEnumerable<RichNode> nodes)
+    {
+        foreach (var node in nodes)
+        {
+            builder.OpenRegion(0);
+            if (node.Tag is null) builder.AddContent(1, node.Text);
+            else
+            {
+                builder.OpenElement(2, node.Tag);
+                if (node.Styles is { Count: > 0 })
+                    builder.AddAttribute(3, "style", string.Join(';', node.Styles.Select(s => $"{s.Key}:{s.Value}")));
+                if (node.Href is not null)
+                {
+                    builder.AddAttribute(4, "href", node.Href);
+                    builder.AddAttribute(5, "target", "_blank");
+                    builder.AddAttribute(6, "rel", "noopener noreferrer");
+                }
+                if (node.ColSpan is not null) builder.AddAttribute(7, "colspan", node.ColSpan);
+                if (node.RowSpan is not null) builder.AddAttribute(8, "rowspan", node.RowSpan);
+                if (node.Children is not null) Render(builder, node.Children);
+                builder.CloseElement();
+            }
+            builder.CloseRegion();
+        }
+    }
+}

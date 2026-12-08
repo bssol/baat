@@ -1,0 +1,131 @@
+@implements IAsyncDisposable
+@inject IJSRuntime JS
+
+<div class="voice-control">
+    <button type="button" class="record-button" aria-label="Record voice note" title="Record voice note"
+            disabled="@(Disabled || controller is null || state.Phase != "idle" || uploading)" @onclick="Start">
+        <ChatIcon Name="mic" />
+    </button>
+    @if (state.Phase != "idle")
+    {
+        <div class="voice-panel" aria-label="Voice note recorder">
+            @if (state.Phase == "ready")
+            {
+                <div class="voice-summary"><ChatIcon Name="mic" Size="17" /><strong>Voice note</strong><time>@Duration</time></div>
+                <audio class="voice-preview" controls preload="metadata" src="@state.Url" aria-label="Voice note preview"></audio>
+                <div class="voice-actions">
+                    <button type="button" class="voice-secondary" disabled="@uploading" @onclick="Cancel">Discard</button>
+                    <button type="button" class="voice-primary" disabled="@(Disabled || uploading)" @onclick="Send">@(uploading ? "Sending…" : "Send voice note")</button>
+                </div>
+            }
+            else
+            {
+                <div class="voice-summary" role="status">
+                    <span class="recording-dot" aria-hidden="true"></span>
+                    <strong>@(state.Phase == "requesting" ? "Waiting for microphone…" : state.Phase == "stopping" ? "Preparing preview…" : "Recording")</strong>
+                    <time aria-label="Recording duration">@Duration</time>
+                    <small>5 min max</small>
+                </div>
+                <div class="voice-actions">
+                    <button type="button" class="voice-secondary" @onclick="Cancel">Cancel</button>
+                    <button type="button" class="voice-primary" disabled="@(state.Phase != "recording")" @onclick="Stop"><ChatIcon Name="stop" Size="14" />Stop recording</button>
+                </div>
+            }
+        </div>
+    }
+    @if (error is not null)
+    {
+        <div class="voice-error" role="alert"><span>@error</span><button type="button" aria-label="Dismiss recording error" @onclick="() => error = null"><ChatIcon Name="close" Size="15" /></button></div>
+    }
+</div>
+
+@code {
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<bool> BusyChanged { get; set; }
+    [Parameter, EditorRequired] public Func<VoiceUpload, Task<bool>> Upload { get; set; } = default!;
+
+    public sealed record VoiceUpload(IJSStreamReference Stream, string FileName, string ContentType, long Size);
+    public sealed record RecordingState(string Phase = "idle", int Seconds = 0, string? Url = null,
+        string? FileName = null, string? ContentType = null, long Size = 0, string? Error = null);
+    private RecordingState state = new();
+    private IJSObjectReference? module, controller;
+    private DotNetObjectReference<VoiceRecorder>? callback;
+    private bool disposed, uploading;
+    private string? error;
+    private string Duration => $"{state.Seconds / 60}:{state.Seconds % 60:00}";
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var loaded = await JS.InvokeAsync<IJSObjectReference>("import", "./voice-notes.js");
+        if (disposed) { await loaded.DisposeAsync(); return; }
+        module = loaded;
+        callback = DotNetObjectReference.Create(this);
+        var created = await module.InvokeAsync<IJSObjectReference>("create", callback);
+        if (disposed) { await created.InvokeVoidAsync("dispose"); await created.DisposeAsync(); return; }
+        controller = created;
+        StateHasChanged();
+    }
+
+    private async Task Apply(RecordingState next)
+    {
+        if (disposed) return;
+        state = next;
+        error = next.Error;
+        await BusyChanged.InvokeAsync(uploading || state.Phase is "requesting" or "recording" or "stopping");
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public Task RecordingChanged(RecordingState next) => InvokeAsync(() => Apply(next));
+
+    private async Task Command(string command)
+    {
+        if (controller is null || disposed) return;
+        try { await Apply(await controller.InvokeAsync<RecordingState>(command)); }
+        catch (JSException) { error = "Voice recording is unavailable. Please try again."; await ApplyFailure(); }
+    }
+
+    private async Task ApplyFailure()
+    {
+        if (disposed) return;
+        await BusyChanged.InvokeAsync(false);
+        StateHasChanged();
+    }
+
+    private Task Start() => Disabled || uploading || state.Phase != "idle" ? Task.CompletedTask : Command("start");
+    private Task Stop() => Command("stop");
+    private Task Cancel() => Command("cancel");
+
+    private async Task Send()
+    {
+        if (Disabled || uploading || state.Phase != "ready" || controller is null) return;
+        uploading = true;
+        error = null;
+        await BusyChanged.InvokeAsync(true);
+        try
+        {
+            await using var stream = await controller.InvokeAsync<IJSStreamReference>("fileStream");
+            if (await Upload(new(stream, state.FileName!, state.ContentType!, state.Size)) && !disposed)
+                await Command("cancel");
+        }
+        catch (JSException) { error = "The recording could not be read. Please try again."; }
+        finally
+        {
+            uploading = false;
+            if (!disposed) { await BusyChanged.InvokeAsync(false); StateHasChanged(); }
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        disposed = true;
+        if (controller is not null)
+        {
+            await controller.InvokeVoidAsync("dispose");
+            await controller.DisposeAsync();
+        }
+        callback?.Dispose();
+        if (module is not null) await module.DisposeAsync();
+    }
+}

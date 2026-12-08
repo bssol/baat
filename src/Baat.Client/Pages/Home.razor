@@ -1,0 +1,420 @@
+@page "/"
+@attribute [Microsoft.AspNetCore.Authorization.Authorize]
+@implements IAsyncDisposable
+@inject CookieSession AuthSession
+@inject HttpClient Http
+@inject NavigationManager Nav
+@inject IJSRuntime JS
+@inject ILogger<Home> Log
+
+<PageTitle>@DocumentTitle</PageTitle>
+
+<main class="workspace @(active is null ? "" : "opened") @(sidebarCollapsed ? "compact" : "")">
+    <nav class="rail" aria-label="Workspace">
+        <button type="button" class="brand-mark" aria-label="Baat inbox" title="Baat inbox" @onclick="ShowInbox">
+            <ChatIcon Name="brand" Size="27" />
+        </button>
+        <button type="button" class="rail-button panel-button" aria-label="@(sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar")"
+                aria-expanded="@Expanded(!sidebarCollapsed)" aria-controls="chat-list" title="Toggle inbox"
+                disabled="@(!sidebarCollapsed && active is null)" @onclick="ToggleSidebar">
+            <ChatIcon Name="panel" />
+        </button>
+        <div class="rail-bottom">
+            @if (profile?.IsAdmin == true)
+            {
+                <a class="rail-button" href="admin/users" title="Manage users" aria-label="Manage users"><ChatIcon Name="people" /></a>
+            }
+            <button type="button" class="rail-button profile-button" aria-label="My profile" title="@($"My profile · {StatusName(MyStatus)}")" @onclick="EditProfile">
+                <AvatarFace Id="me" Name="@(profile?.Name ?? "Me")" Version="profile?.AvatarVersion" />
+                <span class="profile-status-dot presence-@MyStatus" aria-label="@StatusName(MyStatus)"></span>
+            </button>
+            <button type="button" class="rail-button @(desktopAlerts ? "enabled" : "")" title="@NotificationLabel"
+                    aria-label="@NotificationLabel" aria-pressed="@Expanded(desktopAlerts)" @onclick="ToggleNotifications">
+                <ChatIcon Name="bell" />
+            </button>
+            <button type="button" class="rail-button" aria-label="Sign out" title="Sign out" @onclick="Logout">
+                <ChatIcon Name="logout" />
+            </button>
+        </div>
+    </nav>
+
+    <aside class="inbox" id="chat-list" aria-label="Inbox" hidden="@sidebarCollapsed">
+        <header class="inbox-heading">
+            <div class="inbox-title">
+                <h1>Inbox</h1>
+                @if (TotalUnread > 0)
+                {
+                    <span class="inbox-unread" aria-label="@($"{TotalUnread} unread messages")">@CountLabel(TotalUnread)</span>
+                }
+            </div>
+            <button type="button" class="compose-button" aria-label="New message" title="New message" @onclick="() => ToggleComposer(ChatGroup.Direct)">
+                <ChatIcon Name="compose" Size="19" />
+            </button>
+        </header>
+        <label class="search-field">
+            <ChatIcon Name="search" Size="17" />
+            <input class="search" type="search" aria-label="Search contacts and channels" placeholder="Search conversations" @bind="search" @bind:event="oninput" />
+        </label>
+        <div class="inbox-lists">
+            @foreach (var group in Groups)
+            {
+                var label = GroupLabel(group);
+                var expanded = Searching || !collapsed.Contains(group);
+                var matches = ChatsIn(group);
+                var contacts = group == ChatGroup.Direct && Searching ? MatchingContacts() : [];
+                <div class="chat-group" @key="group">
+                    <div class="group-heading">
+                        <button type="button" class="group-toggle" aria-expanded="@Expanded(expanded)" disabled="@Searching" @onclick="() => ToggleGroup(group)">
+                            <span class="group-chevron @(expanded ? "" : "closed")"><ChatIcon Name="chevron" Size="14" /></span>
+                            @label
+                        </button>
+                        <button type="button" class="icon-button group-add" aria-label="@($"Add to {label}")" title="@($"Add to {label}")" @onclick="() => ToggleComposer(group)">
+                            <ChatIcon Name="plus" Size="16" />
+                        </button>
+                    </div>
+                    @if (expanded)
+                    {
+                        @if (adding == group)
+                        {
+                            <form class="group-form" @onsubmit="CreateConversation" @onsubmit:preventDefault>
+                                @if (group == ChatGroup.Channels)
+                                {
+                                    <input aria-label="Channel name" placeholder="Channel name" maxlength="80" @bind="name" @bind:event="oninput" />
+                                }
+                                else
+                                {
+                                    <select aria-label="Person" @bind="name">
+                                        <option value="">Choose a person</option>
+                                        @foreach (var person in people)
+                                        {
+                                            <option value="@person.Id">@person.Name</option>
+                                        }
+                                    </select>
+                                }
+                                <button class="primary" disabled="@(creating || string.IsNullOrWhiteSpace(name))">@(group == ChatGroup.Channels ? "Create" : "Open")</button>
+                            </form>
+                        }
+                        @foreach (var chat in matches)
+                        {
+                            <button type="button" @key="chat.Id" class="item @(chat == active ? "selected" : "") @(chat.UnreadCount > 0 ? "unread" : "")"
+                                    aria-current="@(chat == active ? "true" : null)" @onclick="() => Open(chat)">
+                                <span class="avatar @(chat.Group == ChatGroup.Channels ? "channel-avatar" : AvatarTone(chat.ContactId ?? chat.Id))" aria-hidden="true">
+                                    @if (chat.Group == ChatGroup.Channels) { <ChatIcon Name="hash" Size="19" /> }
+                                    else
+                                    {
+                                        <AvatarFace Id="@(chat.ContactId ?? Guid.Empty)" Name="@chat.Name" Version="@(Contact(chat.ContactId)?.AvatarVersion)" />
+                                        <span class="inbox-status-dot presence-@(Contact(chat.ContactId)?.Status ?? 1)"></span>
+                                    }
+                                </span>
+                                <span class="item-copy">
+                                    <span class="item-heading">
+                                        <span class="item-title">@chat.Name</span>
+                                        @if (chat.Group == ChatGroup.Direct)
+                                        {
+                                            <small class="inbox-status presence-@(Contact(chat.ContactId)?.Status ?? 1)">@StatusName(Contact(chat.ContactId)?.Status ?? 1)</small>
+                                        }
+                                    </span>
+                                    <span class="item-preview">@Preview(chat)</span>
+                                </span>
+                                <span class="item-meta">
+                                    @if (chat.Latest is { } last) { <time datetime="@last.CreatedAt.ToString("O")">@ShortTime(last.CreatedAt)</time> }
+                                    @if (chat.UnreadCount > 0)
+                                    {
+                                        <span class="unread-count" aria-label="@($"{chat.UnreadCount} unread messages")">@CountLabel(chat.UnreadCount)</span>
+                                    }
+                                </span>
+                            </button>
+                        }
+                        @foreach (var person in contacts)
+                        {
+                            <button type="button" @key="person.Id" class="item" disabled="@creating" @onclick="() => OpenContact(person.Id)">
+                                <span class="avatar @AvatarTone(person.Id)" aria-hidden="true"><AvatarFace Id="@(person.Id)" Name="@person.Name" Version="@(person.AvatarVersion)" /><span class="inbox-status-dot presence-@person.Status"></span></span>
+                                <span class="item-copy">
+                                    <span class="item-heading"><span class="item-title">@person.Name</span><small class="inbox-status presence-@person.Status">@StatusName(person.Status)</small></span>
+                                    <span class="item-preview">Start a conversation</span>
+                                </span>
+                            </button>
+                        }
+                        @if (!loadingChats && matches.Length == 0 && contacts.Length == 0 && adding != group)
+                        {
+                            <p class="list-empty">@(Searching ? "No matches" : group == ChatGroup.Channels ? "No channels yet" : "No direct messages yet")</p>
+                        }
+                    }
+                </div>
+            }
+        </div>
+        <footer class="connection @(connected ? "online" : "")" role="status">
+            <span class="connection-dot" aria-hidden="true"></span>@ConnectionLabel
+        </footer>
+    </aside>
+
+    <section class="conversation" aria-label="Conversation">
+        @if (active is { } current)
+        {
+            <header class="conversation-heading">
+                <button type="button" class="icon-button back" aria-label="Back to chats" @onclick="ShowInbox"><ChatIcon Name="back" /></button>
+                <span class="avatar @(current.Group == ChatGroup.Channels ? "channel-avatar" : AvatarTone(current.ContactId ?? current.Id))" aria-hidden="true">
+                    @if (current.Group == ChatGroup.Channels) { <ChatIcon Name="hash" Size="22" /> }
+                    else { <AvatarFace Id="@(current.ContactId ?? Guid.Empty)" Name="@current.Name" Version="@(Contact(current.ContactId)?.AvatarVersion)" /> }
+                </span>
+                <div class="conversation-title">
+                    <h2>@current.Name</h2>
+                    @if (current.Group == ChatGroup.Channels)
+                    {
+                        <button type="button" class="people-link" @onclick="ToggleMembers" aria-expanded="@Expanded(showMembers)">@channelMembers.Length members</button>
+                    }
+                    else
+                    {
+                        <button type="button" class="people-link" @onclick="() => viewedProfile = Contact(current.ContactId)">@StatusText(Contact(current.ContactId)) · View profile</button>
+                    }
+                    @if (!connected) { <span class="mobile-connection" role="status">@ConnectionLabel</span> }
+                </div>
+                @if (current.CanAddMembers)
+                {
+                    <form class="member-form" @onsubmit="AddMember" @onsubmit:preventDefault>
+                        <select aria-label="Add channel member" @bind="memberId">
+                            <option value="">Choose a contact</option>
+                            @foreach (var person in people) { <option value="@person.Id">@person.Name</option> }
+                        </select>
+                        <button class="secondary" disabled="@(addingMember || string.IsNullOrEmpty(memberId))">Add member</button>
+                    </form>
+                }
+            </header>
+            @if (showMembers && current.Group == ChatGroup.Channels)
+            {
+                <section class="members-panel" aria-label="Channel members">
+                    <div class="members-heading"><strong>Channel members (@channelMembers.Length)</strong><button class="secondary" @onclick="() => showMembers = false">Close</button></div>
+                    @foreach (var member in channelMembers)
+                    {
+                        <button type="button" class="member-row" @onclick="() => viewedProfile = member">
+                            <span class="avatar @AvatarTone(member.Id)"><AvatarFace Id="@(member.Id)" Name="@member.Name" Version="@(member.AvatarVersion)" /></span>
+                            <span><strong>@member.Name @(member.Id == me ? "(You)" : "")</strong><small class="presence presence-@member.Status">@StatusText(member)</small></span>
+                        </button>
+                    }
+                </section>
+            }
+            <div class="timeline-wrap">
+                <div class="messages" role="log" aria-label="@($"Messages in {current.Name}")" aria-live="polite"
+                     @key="current.Id" @ref="messageList" @onscroll="OnTimelineScrolled">
+                    <div class="timeline">
+                        @if (current.LoadingHistory && current.Messages.Count == 0)
+                        {
+                            <p class="thread-empty" role="status">Loading messages…</p>
+                        }
+                        else if (current.Messages.Count == 0)
+                        {
+                            <p class="thread-empty">No messages yet. Start the conversation.</p>
+                        }
+                        @if (current.Next is not null)
+                        {
+                            <button type="button" class="secondary older" disabled="@current.LoadingOlder" @onclick="() => Older(current)">
+                                @(current.LoadingOlder ? "Loading…" : "Load earlier messages")
+                            </button>
+                        }
+                        @foreach (var day in OrderedMessages(current).GroupBy(m => m.CreatedAt.ToLocalTime().Date))
+                        {
+                            <div class="date-divider"><time datetime="@day.Key.ToString("yyyy-MM-dd")">@DateLabel(day.Key)</time></div>
+                            @foreach (var message in day)
+                            {
+                                var own = message.SenderId == me;
+                                <article class="message-row @(own ? "own" : "")" @key="message.Id" data-message-id="@message.Id">
+                                    <span class="avatar message-avatar @AvatarTone(message.SenderId)" aria-hidden="true"><AvatarFace Id="message.SenderId" Name="@Sender(message.SenderId)" Version="@(Contact(message.SenderId)?.AvatarVersion)" /></span>
+                                    <div class="message-content">
+                                        <div class="message-meta">
+                                            <button type="button" class="people-link sender-profile" @onclick="() => viewedProfile = Contact(message.SenderId)">@Sender(message.SenderId)</button>
+                                            <time datetime="@message.CreatedAt.ToString("O")">@message.CreatedAt.ToLocalTime().ToString("HH:mm")</time>
+                                            @if (own && message.DeletedAt is null)
+                                            {
+                                                <span class="receipt-status" aria-label="Message status">@ReceiptLabel(message.Id)</span>
+                                            }
+                                            @if (message.UpdatedAt is not null && message.DeletedAt is null)
+                                            {
+                                                <span class="edited-label" title="@($"Edited {message.UpdatedAt.Value.ToLocalTime():g}")">edited</span>
+                                            }
+                                            @if (own && message.DeletedAt is null)
+                                            {
+                                                <span class="message-actions">
+                                                    @if (message.Attachment is null)
+                                                    {
+                                                        <button type="button" class="message-action" aria-label="Edit message" title="Edit message" disabled="@(mutationBusyId is not null)" @onclick="() => BeginEdit(message)"><ChatIcon Name="compose" Size="14" />Edit</button>
+                                                    }
+                                                    <button type="button" class="message-action delete-action" aria-label="Delete message" title="Delete message" disabled="@(mutationBusyId is not null)" @onclick="() => RequestDelete(message)"><ChatIcon Name="trash" Size="14" />Delete</button>
+                                                </span>
+                                            }
+                                        </div>
+                                        @if (editingId == message.Id && message.DeletedAt is null)
+                                        {
+                                            <MessageEditor @key="message.Id" MessageId="@message.Id" Content="@message.Content" RichContent="@message.RichContent"
+                                                OnSave="@(draft => SaveEdit(current.Id, message.Id, editingVersion, draft))" Cancel="@(() => editingId = null)" />
+                                        }
+                                        else
+                                        {
+                                        <div class="message-bubble @(message.DeletedAt is null ? "" : "deleted-message")">
+                                            @if (message.DeletedAt is not null)
+                                            {
+                                                <span>Message deleted</span>
+                                            }
+                                            else
+                                            {
+                                            @if (!string.IsNullOrWhiteSpace(message.Content))
+                                            {
+                                                <RichMessage Content="@message.Content" Document="@message.RichContent" />
+                                            }
+                                            @if (message.Attachment is { } file)
+                                            {
+                                                @if (file.ContentType.StartsWith("audio/"))
+                                                {
+                                                    <div class="voice-message">
+                                                        <audio controls preload="metadata" src="@AttachmentUrl(file.Id)" aria-label="@($"Voice note from {Sender(message.SenderId)}")"></audio>
+                                                        <a class="voice-download" href="@(AttachmentUrl(file.Id) + "?download=true")" download="@file.FileName">Download</a>
+                                                    </div>
+                                                }
+                                                else if (file.ContentType.StartsWith("image/"))
+                                                {
+                                                    <button type="button" class="image-preview" @onclick="() => expandedImage = file">
+                                                        <img src="@AttachmentUrl(file.Id)" alt="@file.FileName" @onload="FollowImage" />
+                                                    </button>
+                                                }
+                                                else
+                                                {
+                                                    <a class="attachment" href="@AttachmentUrl(file.Id)" target="_blank" rel="noopener">
+                                                        <ChatIcon Name="file" /><span>@file.FileName</span>
+                                                    </a>
+                                                }
+                                            }
+                                            }
+                                        </div>
+                                        }
+                                        @if (deletingId == message.Id && message.DeletedAt is null)
+                                        {
+                                            <div class="delete-confirm" @ref="deleteConfirmation" role="group" aria-label="Delete message confirmation">
+                                                <span>Delete this message for everyone?</span>
+                                                <button type="button" class="secondary" disabled="@(mutationBusyId is not null)" @onclick="() => deletingId = null">Cancel</button>
+                                                <button type="button" class="delete-confirm-button" disabled="@(mutationBusyId is not null)" @onclick="() => DeleteMessage(current.Id, message.Id)">@(mutationBusyId == message.Id ? "Deleting…" : "Delete for everyone")</button>
+                                            </div>
+                                        }
+                                    </div>
+                                </article>
+                            }
+                        }
+                    </div>
+                </div>
+                @if (!nearBottom)
+                {
+                    <button type="button" class="jump-latest" @onclick="JumpToLatest"><ChatIcon Name="down" Size="16" />
+                        @(current.UnreadCount > 0 ? $"{CountLabel(current.UnreadCount)} unread" : "Latest messages")
+                    </button>
+                }
+            </div>
+            <div class="composer-area">
+                @if (selectedFile is not null)
+                {
+                    <div class="file-chip"><ChatIcon Name="file" Size="16" /><span>@selectedFile.Name</span>
+                        <button type="button" class="icon-button" aria-label="Remove attachment" @onclick="ClearFile"><ChatIcon Name="close" Size="15" /></button>
+                    </div>
+                }
+                @if (pastedFileName is not null)
+                {
+                    <div class="file-chip" role="status"><ChatIcon Name="file" Size="16" /><span>@pastedFileName</span>
+                        @if (pastedFileRows > 0) { <small>@pastedFileRows rows · CSV</small> }
+                        <button type="button" class="icon-button" aria-label="Remove pasted attachment" disabled="@sending" @onclick="ClearPastedFile"><ChatIcon Name="close" Size="15" /></button>
+                    </div>
+                }
+                <form class="composer" @onsubmit="Send" @onsubmit:preventDefault>
+                    <label class="file-picker icon-button" title="Attach a file">
+                        <ChatIcon Name="attach" />
+                        <InputFile @key="filePickerVersion" OnChange="SelectFile" aria-label="Attach a file" disabled="@sending" />
+                    </label>
+                    <div class="message-editor rich-document" @key="current.Id" @ref="messageEditor" role="textbox" aria-label="Message"
+                         aria-multiline="true" aria-describedby="composer-hint" contenteditable="false" aria-disabled="true" data-empty="true"
+                         data-placeholder="Message @current.Name" spellcheck="true"></div>
+                    <VoiceRecorder @key="@($"voice-{current.Id}")" Disabled="@sending" Upload="@(upload => UploadVoice(current.Id, upload))" BusyChanged="@(busy => VoiceBusyChanged(current.Id, busy))" />
+                    <button class="primary send-button" disabled="@(sending || voiceBusy || composerChat != current.Id || (string.IsNullOrWhiteSpace(current.Draft) && selectedFile is null && pastedFileName is null))">
+                        <span>Send</span><ChatIcon Name="send" Size="15" />
+                    </button>
+                </form>
+                <p class="composer-hint" id="composer-hint">Enter to send · Shift+Enter for a new line · Paste tables; 50+ rows attach as CSV</p>
+            </div>
+        }
+        else
+        {
+            <div class="empty">
+                <div class="empty-mark" aria-hidden="true"><ChatIcon Name="brand" Size="55" /></div>
+                <h2>Choose a conversation</h2>
+                <p>Pick a chat from your inbox or start a new one.</p>
+                <button type="button" class="primary" @onclick="() => ToggleComposer(ChatGroup.Direct)"><ChatIcon Name="compose" Size="16" />New message</button>
+            </div>
+        }
+    </section>
+
+    @if (error is not null || notice is not null || toast is not null)
+    {
+        <div class="feedback">
+            @if (error is not null)
+            {
+                <div class="feedback-card error" role="alert"><span>@error</span><button type="button" class="icon-button" aria-label="Dismiss error" @onclick="() => error = null"><ChatIcon Name="close" Size="16" /></button></div>
+            }
+            @if (notice is not null)
+            {
+                <div class="feedback-card" role="status"><span>@notice</span><button type="button" class="icon-button" aria-label="Dismiss status" @onclick="() => notice = null"><ChatIcon Name="close" Size="16" /></button></div>
+            }
+            @if (toast is { } incoming)
+            {
+                <div class="feedback-card toast-card" role="status">
+                    <button type="button" class="toast-open" @onclick="() => Open(incoming.Chat)">
+                        <span class="toast-icon"><ChatIcon Name="bell" Size="19" /></span>
+                        <span class="toast-text"><strong>@incoming.Chat.Name</strong><span>@incoming.Preview</span></span>
+                    </button>
+                    <button type="button" class="icon-button" aria-label="Dismiss notification" @onclick="() => toast = null"><ChatIcon Name="close" Size="16" /></button>
+                </div>
+            }
+        </div>
+    }
+    @if (expandedImage is { } image)
+    {
+        <div class="lightbox" role="dialog" aria-label="Image preview" aria-modal="true" @onclick="() => expandedImage = null">
+            <button type="button" class="secondary close-image">Close</button>
+            <img src="@AttachmentUrl(image.Id)" alt="@image.FileName" @onclick:stopPropagation />
+        </div>
+    }
+</main>
+
+@if (showProfile)
+{
+    <div class="people-overlay">
+        <section class="people-dialog" role="dialog" aria-modal="true" aria-labelledby="profile-title">
+            <h2 id="profile-title">My profile</h2>
+            <div class="profile-picture-controls">
+                <span class="avatar profile-picture"><AvatarFace Id="me" Name="@(profile?.Name ?? "Me")" Version="profile?.AvatarVersion" /></span>
+                <label>Change picture<InputFile OnChange="UploadAvatar" accept="image/jpeg,image/png" disabled="@uploadingAvatar" /></label>
+                @if (profile?.AvatarVersion is not null) { <button class="secondary" disabled="@uploadingAvatar" @onclick="RemoveAvatar">Remove picture</button> }
+                <small>@(uploadingAvatar ? "Updating picture…" : "JPEG or PNG, up to 10 MB. Saved at up to 512 × 512 pixels.")</small>
+            </div>
+            <div class="profile-status presence-@MyStatus" role="status" aria-label="Current presence">
+                <span class="status-dot" aria-hidden="true"></span>@StatusName(MyStatus)
+            </div>
+            @if (error is not null) { <p role="alert">@error</p> }
+            <form @onsubmit="SaveProfile" @onsubmit:preventDefault>
+                <label>Username<input value="@profile?.UserName" readonly /></label>
+                <label>Display name<input @bind="profileName" maxlength="80" required /></label>
+                <label>Current status<select @bind="profileStatus"><option value="2">Online</option><option value="3">Away</option><option value="1">Offline</option></select></label>
+                <p>Your status shows as Offline when disconnected.</p>
+                <div class="people-actions"><button type="button" class="secondary" @onclick="() => showProfile = false">Cancel</button><button class="primary" disabled="@savingProfile">@(savingProfile ? "Saving…" : "Save profile")</button></div>
+            </form>
+        </section>
+    </div>
+}
+@if (viewedProfile is { } personProfile)
+{
+    <div class="people-overlay">
+        <section class="people-dialog" role="dialog" aria-modal="true" aria-labelledby="person-profile-title">
+            <span class="avatar @AvatarTone(personProfile.Id)"><AvatarFace Id="@(personProfile.Id)" Name="@personProfile.Name" Version="@(personProfile.AvatarVersion)" /></span>
+            <h2 id="person-profile-title">@personProfile.Name</h2>
+            <p>@@@personProfile.UserName</p>
+            <div class="profile-status presence-@personProfile.Status" role="status" aria-label="Current presence">
+                <span class="status-dot" aria-hidden="true"></span>@StatusText(personProfile)
+            </div>
+            <button type="button" class="secondary" @onclick="() => viewedProfile = null">Close</button>
+        </section>
+    </div>
+}
